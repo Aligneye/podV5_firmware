@@ -53,7 +53,8 @@ static constexpr uint16_t kPowerCueOffMs = 80;   // gap between beeps
 #define THERAPY_DURATION_10_MIN  600000UL
 #define THERAPY_DURATION_20_MIN  1200000UL
 #define THERAPY_DURATION_30_MIN  1800000UL
-#define THERAPY_PATTERN_MS       120000UL  // each pattern runs 2 min
+#define THERAPY_PATTERN_MS       60000UL   // each pattern runs 1 min (10/20/30 min = 10/20/30 patterns)
+#define LEGACY_THERAPY_PATTERN_MS 120000UL  // v1.4 sessions used 2 min patterns (legacy log migration)
 
 // ── Bluetooth (App compatibility) ──────────────────────────
 #define BLE_SERVICE_UUID        "4fafc201-1fb5-459e-8fcc-c5c9c331914b"

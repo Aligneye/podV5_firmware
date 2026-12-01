@@ -6,10 +6,9 @@ The pod has five therapy patterns, picked by [`therapy.cpp`](../src/therapy.cpp)
 
 ## Session structure
 
-- Sessions last 10, 20 or 30 minutes and play 5, 10 or 15 patterns of 2 minutes each.
+- Sessions last 10, 20 or 30 minutes and play 10, 20 or 30 patterns of 1 minute each.
 - **Order:** random every session, with all five patterns equally likely.
-  - A 10-minute session plays each pattern once.
-  - 20- and 30-minute sessions play each pattern two or three times.
+  - Each pattern plays 2, 4 or 6 times in a 10-, 20- or 30-minute session.
   - The same pattern never plays twice in a row.
 - **Intensity** scales strength: Low 50%, Mid 75%, High 100%. Any vibration is kept at a minimum duty of 120/255 or above, because below that the motor doesn't start and the user feels nothing.
 
@@ -32,7 +31,7 @@ The pod has five therapy patterns, picked by [`therapy.cpp`](../src/therapy.cpp)
 
 ### 17 Calm Heartbeat: lower stress arousal
 
-- **Pattern:** a strong tap followed by a weaker tap ("lub-dub"). The tempo slows from 66 to 54 beats per minute over the 2 minutes.
+- **Pattern:** a strong tap followed by a weaker tap ("lub-dub"). The tempo slows from 66 to 54 beats per minute over the 1-minute pattern.
 - **Why:** a heartbeat-like vibration slower than the user's resting heart rate is associated with calm.
 - **Evidence:** in a single-blind controlled study, a wrist device giving a slow heartbeat-like vibration lowered skin-conductance stress responses and self-reported anxiety before public speaking [3].
 - **Caveat:** that was one small study, on the wrist.
@@ -57,7 +56,7 @@ The pod has five therapy patterns, picked by [`therapy.cpp`](../src/therapy.cpp)
 
 ## Design rules (why the old patterns were replaced)
 
-The v1.4 set had 14 patterns, and many felt the same. Two of them (Muscle Act and Rev Ramp) were 2-minute near-constant vibration. Two findings drove the redesign.
+The v1.4 set had 14 patterns, and many felt the same. Two of them (Muscle Act and Rev Ramp) were near-constant vibration for their full 2 minutes (v1.4 patterns ran 2 minutes each; v1.5 patterns run 1 minute). Two findings drove the redesign.
 
 1. **Steady vibration fades.** When vibration is held on the skin, the detection threshold rises over about 1.5–2 minutes, and long stimulation keeps reducing sensitivity [7]. Every new pattern therefore pauses within 1–2 seconds.
 2. **An ERM motor can't change pitch alone.** Its frequency and strength are locked together [6]. The only way to make patterns feel different is through rhythm and timing. So each new pattern has its own rhythm, and patterns with similar rhythms were dropped.

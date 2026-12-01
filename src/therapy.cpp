@@ -76,8 +76,8 @@ const char* getPatternNameByIndex(int idx) {
 // ── Random pattern selection ───────────────────────────────────────────────
 // Every slot, including the first, is drawn from a shuffled "deck" of all
 // patterns with equal chance, so no pattern repeats until all of them have
-// played. With 5 patterns: 10 min plays each once; 20/30 min reshuffle and
-// play each 2/3 times, never the same pattern twice in a row.
+// played. With 5 patterns and 1-minute slots, 10/20/30 min play each pattern
+// 2/4/6 times, never the same pattern twice in a row.
 static constexpr int kDeckSize = PATTERN_COUNT;       // all patterns
 static uint8_t s_deck[kDeckSize];
 static int s_deckPos = kDeckSize;                     // empty: shuffle on first draw
@@ -139,7 +139,7 @@ static void initializePatternSequence() {
     currentPatternIndex = 0;
     s_seqDurationMs = therapyDurationMs;
 
-    totalPatterns = patternCountForDuration(therapyDurationMs);  // 10/20/30 min -> 5/10/15
+    totalPatterns = patternCountForDuration(therapyDurationMs);  // 10/20/30 min -> 10/20/30
 
     seedPatternRandom();
     s_deckPos = kDeckSize;  // fresh deck for every session
@@ -176,7 +176,7 @@ static void printTick(unsigned long now) {
 }
 
 // ── Patterns ───────────────────────────────────────────────────────────────
-// `e` = ms since this pattern started (each runs THERAPY_PATTERN_MS = 2 min).
+// `e` = ms since this pattern started (each runs THERAPY_PATTERN_MS = 1 min).
 // Design rules (docs/therapy_patterns.md):
 //  * Every pattern has a pause within a few seconds. Constant vibration makes
 //    the skin adapt within ~1.5-2 min and the sensation fades; that is why
@@ -201,7 +201,7 @@ static void patternBreathPacer(unsigned long e) {
 }
 
 // Heartbeat-like double tap ("lub-dub") slowing from 66 to 54 beats/min over
-// the 2 minutes: a slow tactile heartbeat lowered stress responses
+// the pattern: a slow tactile heartbeat lowered stress responses
 // (Azevedo et al., 2017).
 static void patternCalmHeartbeat(unsigned long e) {
     const float t = (float)(e < THERAPY_PATTERN_MS ? e : THERAPY_PATTERN_MS);
