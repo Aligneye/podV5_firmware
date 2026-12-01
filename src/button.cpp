@@ -77,11 +77,8 @@ void setDeviceMode(Mode newMode) {
   // Mode changes are instant: no settle delay (session saving runs in the background).
   lastModeChangeDelayMs = 0UL;
 
-  // Enrollment is intentionally an Idle-only operation. Leaving Idle closes
-  // open advertising and stops the rapid red pairing indication.
-  if (currentMode != MODE_IDLE) {
-    bluetoothClosePairingWindow();
-  }
+  // The pairing window stays open across mode changes: a phone can bond in
+  // any mode until the 5-minute window (BLE_PAIRING_WINDOW_MS) expires.
 
   // 3. Reset state flags
   if (currentMode == MODE_IDLE) {

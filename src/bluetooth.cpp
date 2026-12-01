@@ -1236,14 +1236,12 @@ static void onBleSecured(uint16_t conn_handle) {
     rtt.println("[BLE SEC] link encrypted");
 }
 
-static void authorizeCurrentLink(unsigned long now) {
-    if (!connected || currentConnHandle == BLE_CONN_HANDLE_INVALID ||
-        !linkSecured || !ownerRecordValid) {
-        return;
-    }
-
+// Opens application data on the current encrypted link.  Shared by owner
+// reconnects (after the owner record is verified) and by first-time enrollment
+// (as soon as the bond succeeds, while the owner record is still being
+// written to flash in the background).
+static void openApplicationLink(unsigned long now) {
     applicationAuthorized = true;
-    pairingLockState = PairingLockState::OwnerAuthorized;
     connectedSinceMs = now;
     connectionHapticPending = BLE_CONNECTION_HAPTIC_ENABLED != 0;
     connectionHapticPlayed = false;
@@ -1264,10 +1262,19 @@ static void authorizeCurrentLink(unsigned long now) {
 #if BLE_REQUEST_PHY_ON_CONNECT
         phyRequested = conn->requestPHY();
 #endif
-        rtt.printf("[BLE LOCK] owner authorized h=%u dl=%u phy=%u\n",
+        rtt.printf("[BLE LOCK] link open h=%u dl=%u phy=%u t=%lu\n",
                    currentConnHandle, dlRequested ? 1u : 0u,
-                   phyRequested ? 1u : 0u);
+                   phyRequested ? 1u : 0u, now);
     }
+}
+
+static void authorizeCurrentLink(unsigned long now) {
+    if (!connected || currentConnHandle == BLE_CONN_HANDLE_INVALID ||
+        !linkSecured || !ownerRecordValid) {
+        return;
+    }
+    pairingLockState = PairingLockState::OwnerAuthorized;
+    openApplicationLink(now);
 }
 
 static void initializePairingLock() {
@@ -1293,7 +1300,7 @@ static void initializePairingLock() {
     memset(&ownerBond, 0, sizeof(ownerBond));
     ownerRecordValid = false;
     pairingLockState = PairingLockState::NoOwnerClosed;
-    rtt.println("[BLE LOCK] no verified owner; double-click in IDLE to pair");
+    rtt.println("[BLE LOCK] no verified owner; pairing window opens at boot (5 min, any mode)");
 }
 
 static void finalizePairingUnlock(unsigned long now) {
@@ -1361,6 +1368,7 @@ static void abandonOwnerClaim(unsigned long now, const char* reason) {
     rtt.printf("[BLE LOCK] owner claim abandoned: %s\n", reason);
     pairingLockState = PairingLockState::Revoking;
     pendingUnlockFinalize = true;
+    applicationAuthorized = false;  // may have been opened early during the claim
     claimAuthSucceeded = false;
     claimLinkSecured = false;
     claimStartedMs = now;
@@ -1451,6 +1459,18 @@ static void processPairingLock(unsigned long now) {
         }
     }
 
+    // Fast first connection: the bond is complete and the link encrypted, so
+    // let the app talk now instead of waiting ~2-3 s for the bond file and
+    // owner record to reach flash.  If that commit fails or times out,
+    // abandonOwnerClaim() closes the link again.
+    if (pairingLockState == PairingLockState::ClaimCommitting &&
+        claimAuthSucceeded && claimLinkSecured && connected &&
+        !applicationAuthorized) {
+        openApplicationLink(now);
+        connectionHapticPending = false;  // no haptic on first pairing
+        rtt.println("[BLE LOCK] bond complete; app link opened while owner commits");
+    }
+
     if (pairingLockState == PairingLockState::ClaimCommitting &&
         claimAuthSucceeded && claimLinkSecured &&
         (lastClaimLoadAttemptMs == 0UL ||
@@ -1475,7 +1495,12 @@ static void processPairingLock(unsigned long now) {
 
                 if (connected) {
                     connectedPeerMatchesOwner = true;
-                    authorizeCurrentLink(now);
+                    if (applicationAuthorized) {
+                        // App link already opened early; just finalize state.
+                        pairingLockState = PairingLockState::OwnerAuthorized;
+                    } else {
+                        authorizeCurrentLink(now);
+                    }
                     // No haptic beep on first pairing (owner just committed).
                     connectionHapticPending = false;
                 } else {
