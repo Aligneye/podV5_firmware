@@ -1,6 +1,7 @@
 #include "calibration.h"
 #include "storage.h"
 #include "training.h"
+#include "device_time.h"
 #include <RTTStream.h>
 #include <math.h>
 #include <string.h>
@@ -148,9 +149,11 @@ bool addCalibrationProfile(const char* name) {
     p.refX = getLastCalibratedX();
     p.refY = getLastCalibratedY();
     p.refZ = getLastCalibratedZ();
-    p.createdAtEpoch = millis() / 1000UL;
-    p.sampleCount = 0;
-    p.stabilityScore = 0.0f;
+    // Unix epoch (0 while the clock has never been set) — this was uptime
+    // seconds, which the app showed as a 1970 date.
+    p.createdAtEpoch = getDeviceTime();
+    p.sampleCount = getLastCalibrationSamples();
+    p.stabilityScore = (float)getLastCalibrationQuality();  // reported as "q"
     storageSaveProfiles(s_profiles, s_profileCount);
 
     // Activate the newly created profile immediately so the running device
@@ -289,7 +292,7 @@ void addOrUpdateProfile0(float refX, float refY, float refZ) {
         p.refX = refX;
         p.refY = refY;
         p.refZ = refZ;
-        p.createdAtEpoch = millis() / 1000UL;
+        p.createdAtEpoch = getDeviceTime();
         p.valid = 1;
         s_profileCount = 1;
         s_defaultProfileId = p.id;

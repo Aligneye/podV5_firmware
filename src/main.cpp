@@ -14,6 +14,7 @@
 #include "session_stats.h"
 #include "session_log.h"
 #include "rtt_debugger.h"
+#include "watchdog.h"
 
 RTTStream rtt;
 
@@ -45,9 +46,11 @@ void setup() {
     bluetoothSetup();
     initDeviceTime();
     sleepTimerSetup();
+    watchdogStart();
 }
 
 void loop() {
+    watchdogFeed();
     buttonLoop();
     motorUpdate();
     bluetoothLoop();
@@ -57,6 +60,14 @@ void loop() {
     sessionStatsBackgroundLoop();
     sleepTimerLoop();
     rttDebuggerLoop();
+    // Clock persistence must run in every mode, including Idle.
+    maintainDeviceTime();
+    if (currentMode == MODE_IDLE) {
+        // Idle owns no base motor duty (calibration and status cues use the
+        // separate calm-haptic layer). Enforce it so no stray base duty from a
+        // mode that just ended can keep the motor running.
+        motorSetDuty(0);
+    }
     if (currentMode == MODE_IDLE || (millis() - lastModeChangeMs < lastModeChangeDelayMs)) {
         return;
     }
@@ -64,7 +75,6 @@ void loop() {
     // Training first: posture motor is authoritative unless calibration idle-handler
     // applies short success/fail buzz afterward (see calibration.cpp).
     trainingLoop();
-    maintainDeviceTime();
     updateSessionStats();
     maintainSessionStats();
 }

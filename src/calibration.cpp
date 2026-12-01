@@ -67,6 +67,8 @@ static float s_lastCalibratedX = 0.0f;
 static float s_lastCalibratedY = 0.0f;
 static float s_lastCalibratedZ = 0.0f;
 static bool  s_lastCalibrationValid = false;
+static uint16_t s_lastCalibrationQuality = 0;
+static uint16_t s_lastCalibrationSamples = 0;
 static char  s_pendingProfileName[24] = "";
 static uint32_t s_pendingPersistTicket = 0;
 static uint32_t s_pendingPersistProfileId = 0;
@@ -89,7 +91,11 @@ static void startCalibrationFailureHaptic() {
 
 static uint16_t computeCalibrationQuality(uint32_t sampleCount, const CalibrationStats& stats) {
     float spread = (stats.stdDevX + stats.stdDevY + stats.stdDevZ) / 3.0f;
-    float quality = 100.0f - (spread * 25.0f);
+    // Map the accepted spread range [0, kFinalStdDevLimit] onto [100, 50] so
+    // the grades actually spread out. With the old "100 - 25*spread" a passing
+    // calibration (every axis stddev <= 1.0) always scored >= 75, so
+    // "Acceptable" could never be reported.
+    float quality = 100.0f - (spread * (50.0f / kFinalStdDevLimit));
     if (sampleCount < MIN_VALID_SAMPLES) {
         quality -= 15.0f;
     }
@@ -157,6 +163,8 @@ static void calibrationSuccess(float avgX, float avgY, float avgZ, uint16_t pass
     s_lastCalibratedX = avgX;
     s_lastCalibratedY = avgY;
     s_lastCalibratedZ = avgZ;
+    s_lastCalibrationQuality = quality;
+    s_lastCalibrationSamples = passedSamples;
     s_lastCalibrationValid = true;   // needed because addNextCalibrationProfile() may read this
 
     if (quality < 50) {
@@ -367,6 +375,8 @@ float getLastCalibratedX() { return s_lastCalibratedX; }
 float getLastCalibratedY() { return s_lastCalibratedY; }
 float getLastCalibratedZ() { return s_lastCalibratedZ; }
 bool isLastCalibrationValid() { return s_lastCalibrationValid; }
+uint16_t getLastCalibrationQuality() { return s_lastCalibrationQuality; }
+uint16_t getLastCalibrationSamples() { return s_lastCalibrationSamples; }
 
 void setPendingCalibrationName(const char* name) {
     if (name) {

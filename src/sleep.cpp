@@ -8,6 +8,8 @@
 #include "training.h"
 #include "session_stats.h"
 #include "session_log.h"
+#include "device_time.h"
+#include "watchdog.h"
 #include "nrf_gpio.h"
 #include "nrf.h"
 #include <Adafruit_LittleFS.h>
@@ -119,14 +121,22 @@ static void enterSleepModeInternal(bool requireDisconnected, bool unpair = false
     // Persist any just-ended session before the chip powers down.
     sessionStatsFlushNow();
     session_log_flush_now();
+    // The RTC stops in System OFF, so the clock resumes from the last saved
+    // epoch at the next boot. Save it now; otherwise it resumed from the last
+    // periodic save (up to 5 min earlier). Time spent switched off cannot be
+    // measured — the app's time sync corrects that, and records made before
+    // the sync are marked not time-synced.
+    persistDeviceTime();
 
     // The button is still held when power-off triggers. SENSE_LOW would wake
     // the chip instantly, so wait for release (bounded) before System OFF.
     {
         const uint32_t t0 = millis();
         while (digitalRead(PIN_BUTTON) == LOW && (millis() - t0) < 10000UL) {
+            watchdogFeed();
             delay(10);
         }
+        watchdogFeed();
         delay(100);  // debounce the release
     }
 

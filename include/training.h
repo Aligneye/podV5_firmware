@@ -37,6 +37,10 @@ extern float currentAngle;
 extern bool  isBadPosture;
 extern bool  sensorInitialized;
 extern float kBadPostureDeg;
+// App-facing posture label: "BAD POSTURE" (forward lean, buzzes),
+// "LEANING BACK" (backward lean past the same angle, never buzzes),
+// otherwise "GOOD POSTURE".
+const char* postureLabelForAngle(float angle);
 extern uint32_t trainingDelayedAlertMs;
 // Raw alert PWM (0 = muted, 255 = full duty); independent of therapy levels.
 constexpr uint8_t TRAINING_DEFAULT_INTENSITY = 140;

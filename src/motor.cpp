@@ -48,8 +48,12 @@ extern "C" void __wrap_ledOff(uint32_t pin) {
 }
 
 // ── Public API ─────────────────────────────────────────────────────────────
-static void applyDuty(uint8_t duty) {
-    if (currentMode == MODE_THERAPY) {
+// `therapyScaled` applies the therapy intensity (Low/Mid/High) in Therapy
+// mode. Calm status haptics (connection, calibration) pass false: they are
+// tuned to CALM_HAPTIC_PEAK_DUTY, and halving that at Low intensity drops
+// below the ERM's stiction point so the cue was never felt.
+static void applyDuty(uint8_t duty, bool therapyScaled = true) {
+    if (therapyScaled && currentMode == MODE_THERAPY) {
         float scale = 0.75f; // Mid (Level 2)
         if (therapyIntensityLevel == 1) scale = 0.50f;
         else if (therapyIntensityLevel == 3) scale = 1.00f;
@@ -123,8 +127,11 @@ void motorSetup() {
 void motorSetDuty(uint8_t duty) {
     g_dutyWanted = duty;
     const uint32_t now = millis();
-    if (overrideActive(now)) {
-        return; // Keep temporary feedback pulse authoritative.
+    if (overrideActive(now) || calmHapticActive(now)) {
+        // Keep temporary feedback authoritative; motorUpdate() applies the
+        // base duty once it ends. Writing it here made the calm haptic
+        // flicker whenever a mode loop set its base duty every iteration.
+        return;
     }
     applyDuty(duty);
 }
@@ -181,7 +188,7 @@ void motorUpdate() {
         return;
     }
     if (calmHapticActive(now)) {
-        applyDuty(calmHapticDuty(now));
+        applyDuty(calmHapticDuty(now), false);
         refreshMotorActiveState(now);
         return;
     }

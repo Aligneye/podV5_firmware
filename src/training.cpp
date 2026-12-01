@@ -379,11 +379,23 @@ void initPostureSensor(bool quick) {
   }
 }
 
-bool updatePostureAngle() {
-  if (!sensorInitialized)
-    return false;
+// Called whenever the sensor is (or just became) unavailable. Without fresh
+// samples the last verdict is stale; a stale "bad" kept the alert buzzing
+// indefinitely, so fall back to "good" (motor off) until readings resume.
+static void clearPostureStateForSensorLoss() {
+  isBadPosture = false;
+  s_forwardMotorBad = false;
+  s_goodPostureStableStart = 0;
+}
 
+bool updatePostureAngle() {
+  // trainingIngestAccelSample() also owns the rate-limited re-init when the
+  // sensor is lost, so call it even when !sensorInitialized — returning early
+  // here meant a sensor lost during Training was never retried.
   if (!trainingIngestAccelSample()) {
+    if (!sensorInitialized) {
+      clearPostureStateForSensorLoss();
+    }
     return false;
   }
 
@@ -411,10 +423,9 @@ bool updatePostureAngle() {
   }
   directionText[sizeof(directionText) - 1] = '\0';
 
-  const char *baseText =
-      (currentAngle > kBadPostureDeg || currentAngle < -kBadPostureDeg)
-          ? "BAD POSTURE"
-          : "GOOD POSTURE";
+  // Only forward lean is bad (motor alert + slouch events); leaning back
+  // is reported as text only.
+  const char *baseText = postureLabelForAngle(currentAngle);
 
   if (currentMode == MODE_TRAINING && isTrainingActive()) {
     /* Same layout as ESP32 posture_training: "GOOD POSTURE [S1:N …]" */
@@ -587,10 +598,24 @@ void trainingStop() {
   onTrainingEnded();
 }
 
+const char* postureLabelForAngle(float angle) {
+  if (angle > kBadPostureDeg) return "BAD POSTURE";
+  if (angle < -kBadPostureDeg) return "LEANING BACK";
+  return "GOOD POSTURE";
+}
+
 void trainingSetup() {
   const uint8_t savedDeg = storageLoadTrainingAngle();
   if (savedDeg >= 5 && savedDeg <= 60) {
     kBadPostureDeg = (float)savedDeg;
+  }
+  uint8_t savedStyle = 0;
+  uint32_t savedDelayMs = 0;
+  uint8_t savedIntensity = 0;
+  if (storageLoadTrainingPrefs(&savedStyle, &savedDelayMs, &savedIntensity)) {
+    trainingSubModeIndex = static_cast<TrainingAlertStyle>(savedStyle);
+    trainingDelayedAlertMs = savedDelayMs;
+    trainingIntensity = savedIntensity;
   }
   initPostureSensor();
 }
