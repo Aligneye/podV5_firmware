@@ -16,6 +16,7 @@
 #include "rtt_debugger.h"
 #include "watchdog.h"
 
+
 RTTStream rtt;
 
 static void printResetReason() {
@@ -34,7 +35,7 @@ static void printResetReason() {
 void setup() {
     // Must run before RESETREAS is cleared by printResetReason().
     rtt.printf("[BOOT] RESETREAS=0x%08lX\n", (unsigned long)NRF_POWER->RESETREAS);
-    powerOnGate();
+    const bool powerCuePlayed = powerOnGate();
     logEvent("BOOT", "aligneye_firmware_v4");
     printResetReason();
     storageSetup();
@@ -47,6 +48,12 @@ void setup() {
     initDeviceTime();
     sleepTimerSetup();
     watchdogStart();
+    // "I'm on" cue: 3 fast beeps (same pattern as power-off). A hold-to-wake
+    // already played it in powerOnGate() the moment the hold registered;
+    // other boots (flash, reset, OTA) play it here.
+    if (!powerCuePlayed) {
+        motorBeepPattern(kPowerCueBeeps, kPowerCueOnMs, kPowerCueOffMs);
+    }
 }
 
 void loop() {

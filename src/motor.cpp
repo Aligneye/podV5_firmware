@@ -19,6 +19,9 @@ bool motorActive = false;
 // Gentle PWM peak for short status haptics. It stays above the ERM motor's
 // stiction range without using the harsher high-duty levels.
 static constexpr uint8_t CALM_HAPTIC_PEAK_DUTY = 140;
+// Lowest duty used for a non-zero therapy level (Low = 50% scaling would
+// otherwise drop below the motor start-up point). Tune on hardware.
+static constexpr uint8_t THERAPY_MIN_FELT_DUTY = 120;
 
 static void refreshMotorActiveState(uint32_t nowMs) {
     motorActive = g_motorActive ||
@@ -57,7 +60,12 @@ static void applyDuty(uint8_t duty, bool therapyScaled = true) {
         float scale = 0.75f; // Mid (Level 2)
         if (therapyIntensityLevel == 1) scale = 0.50f;
         else if (therapyIntensityLevel == 3) scale = 1.00f;
-        duty = (uint8_t)((float)duty * scale);
+        const uint8_t scaled = (uint8_t)((float)duty * scale);
+        // Any non-zero therapy duty stays at or above the felt minimum: below
+        // the ERM's start-up point the motor doesn't spin, so Low intensity
+        // used to turn the quiet parts of patterns into dead air.
+        duty = (duty == 0u) ? 0u
+             : (scaled < THERAPY_MIN_FELT_DUTY ? THERAPY_MIN_FELT_DUTY : scaled);
     }
 
     if (duty == g_dutyApplied) return;
@@ -169,6 +177,21 @@ void motorCancelFeedback() {
     g_overrideDuty = 0;
     g_calmDurationMs = 0;
     applyDuty(g_dutyWanted);
+    refreshMotorActiveState(millis());
+}
+
+// Crisper than the calm haptic so the beeps read as distinct taps.
+static constexpr uint8_t BEEP_PATTERN_DUTY = 200;
+
+void motorBeepPattern(uint8_t count, uint16_t onMs, uint16_t offMs) {
+    g_overrideUntilMs = 0;
+    g_calmDurationMs = 0;
+    for (uint8_t i = 0; i < count; i++) {
+        applyDuty(BEEP_PATTERN_DUTY, false);
+        delay(onMs);
+        applyDuty(0, false);
+        if (i + 1u < count) delay(offMs);
+    }
     refreshMotorActiveState(millis());
 }
 

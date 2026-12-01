@@ -33,6 +33,11 @@
 #define MODE_SWITCH_DELAY_MS    100UL
 #define SUBMODE_SWITCH_DELAY_MS 250UL
 
+// Power on/off cue: fast beeps played at boot and just before System OFF.
+static constexpr uint8_t  kPowerCueBeeps = 3;
+static constexpr uint16_t kPowerCueOnMs  = 80;   // beep length
+static constexpr uint16_t kPowerCueOffMs = 80;   // gap between beeps
+
 // ── Vibration intensity (PWM 0-255) ───────────────────────
 #define VIB_INTENSITY_LOW   160
 #define VIB_INTENSITY_MID   200
@@ -140,21 +145,19 @@
 #define ALIGN_RTT_SYNC_LOG 0
 #endif
 
-// ── Therapy patterns (10 total) ───────────────────────────
+// ── Therapy patterns ──────────────────────────────────────
+// Five rhythmically distinct, evidence-informed patterns (rationale and
+// sources: docs/therapy_patterns.md). IDs are what the app receives (`seq`,
+// `pid`) and what session records store. They start at 16 so they never
+// collide with the retired v1.4 pattern IDs 0-13 in old session history.
+// Never renumber or reuse an ID; add new patterns at the end.
 enum TherapyPattern {
-    PATTERN_MUSCLE_ACTIVATION = 0,  // always first
-    PATTERN_REVERSE_RAMP,
-    PATTERN_RAMP_PATTERN,
-    PATTERN_WAVE_THERAPY,
-    PATTERN_SLOW_WAVE,
-    PATTERN_SINUSOIDAL_WAVE,
-    PATTERN_TRIANGLE_WAVE,
-    PATTERN_DOUBLE_WAVE,
-    PATTERN_ANTI_FATIGUE,
-    PATTERN_PULSE_RAMP,
-    PATTERN_INSTANT_TRIPLE_BASE,
-    PATTERN_CONST_TRIPLE,
-    PATTERN_EXP_DOUBLE_SINE,
-    PATTERN_BREATH_EXP_SQUARE,
-    PATTERN_COUNT
+    PATTERN_ID_BASE        = 16,
+    PATTERN_BREATH_PACER   = 16,  // 10 s swell: paced breathing at 6 breaths/min
+    PATTERN_CALM_HEARTBEAT = 17,  // lub-dub, slowing 66 -> 54 beats/min
+    PATTERN_RELIEF_PULSE   = 18,  // strong 3 s bursts, 1 s rest
+    PATTERN_RHYTHMIC_TAP   = 19,  // 8 quick taps, 2 s rest
+    PATTERN_RISING_PULSE   = 20,  // 5 pulses getting stronger, 2 s rest
+    PATTERN_ID_END
 };
+static constexpr int PATTERN_COUNT = PATTERN_ID_END - PATTERN_ID_BASE;

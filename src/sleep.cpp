@@ -82,7 +82,10 @@ static bool sleepTimerEligible() {
            !isCalibrating();
 }
 
-static void enterSleepModeInternal(bool requireDisconnected, bool unpair = false) {
+// playPowerCue: 3-beep "turning off" cue for user-triggered power-off
+// (hold, triple-click); the idle auto-off passes false and stays silent.
+static void enterSleepModeInternal(bool requireDisconnected, bool unpair = false,
+                                   bool playPowerCue = true) {
     // State may have changed after the timeout check earlier in this loop.
     // A power-off (unpair) request is allowed from any mode.
     if (s_sleeping ||
@@ -104,6 +107,11 @@ static void enterSleepModeInternal(bool requireDisconnected, bool unpair = false
 
     motorCancelFeedback();
     motorSetDuty(0);
+    // "Turning off" cue: 3 fast beeps, while the button is still held so the
+    // user knows they can let go. Skipped for the idle auto-off.
+    if (playPowerCue) {
+        motorBeepPattern(kPowerCueBeeps, kPowerCueOnMs, kPowerCueOffMs);
+    }
     if (unpair) {
         bluetoothUnpairAndShutdown();
     } else {
@@ -164,7 +172,7 @@ void powerOffDevice() {
     enterSleepModeInternal(false, true);
 }
 
-void powerOnGate() {
+bool powerOnGate() {
     // Hold the motor off from the very first instruction (wake reset puts the
     // pin back to a floating input until motorSetup()).
     pinMode(PIN_MOTOR, OUTPUT);
@@ -173,21 +181,21 @@ void powerOnGate() {
     // Only gate boots that follow a user power-off; flashing/reset boot normally.
     InternalFS.begin();
     if (!InternalFS.exists(kPowerOffMarkerPath)) {
-        return;
+        return false;
     }
 
     pinMode(PIN_BUTTON, INPUT_PULLUP);
     const uint32_t t0 = millis();
     while (digitalRead(PIN_BUTTON) == LOW) {
         if ((millis() - t0) >= kPowerOnHoldMs) {
-            // Held long enough: power on for real.
+            // Held long enough: power on for real. Beep now, while the
+            // button is still held, and boot straight away. No need to wait
+            // for release: buttonSetup() ignores a press that is already
+            // held until it has been released for 50 ms, so the rest of this
+            // hold is never read as a click or a power-off hold.
             InternalFS.remove(kPowerOffMarkerPath);
-            // Wait for release so the hold isn't also read as a click/hold.
-            while (digitalRead(PIN_BUTTON) == LOW) {
-                delay(10);
-            }
-            delay(100);
-            return;
+            motorBeepPattern(kPowerCueBeeps, kPowerCueOnMs, kPowerCueOffMs);
+            return true;
         }
         delay(10);
     }
@@ -221,6 +229,6 @@ void sleepTimerLoop() {
     }
 
     if (!s_sleeping && (now - s_timerStartedMs) >= kIdleDisconnectedSleepTimeoutMs) {
-        enterSleepModeInternal(true);
+        enterSleepModeInternal(true, false, false);  // auto-off: no beep
     }
 }
