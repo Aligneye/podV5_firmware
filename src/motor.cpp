@@ -29,6 +29,24 @@ static void refreshMotorActiveState(uint32_t nowMs) {
                   isTrainingMotorAlertActive;
 }
 
+// The Adafruit InternalFileSystem flash cache calls ledOn(LED_BUILTIN) /
+// ledOff(LED_BUILTIN) around every flash erase+program as an activity
+// indicator. On the Feather variant LED_BUILTIN is P0.17, which is the motor
+// on the pod, so every flash write (bonding, owner record, session log, ...)
+// ran the motor at full power, for seconds while a BLE link was active.
+// platformio.ini links with --wrap=ledOn/--wrap=ledOff so those calls land
+// here and never touch the motor pin.
+extern "C" void __real_ledOn(uint32_t pin);
+extern "C" void __real_ledOff(uint32_t pin);
+extern "C" void __wrap_ledOn(uint32_t pin) {
+    if (pin == PIN_MOTOR) return;
+    __real_ledOn(pin);
+}
+extern "C" void __wrap_ledOff(uint32_t pin) {
+    if (pin == PIN_MOTOR) return;
+    __real_ledOff(pin);
+}
+
 // ── Public API ─────────────────────────────────────────────────────────────
 static void applyDuty(uint8_t duty) {
     if (currentMode == MODE_THERAPY) {
