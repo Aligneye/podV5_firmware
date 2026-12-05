@@ -7,6 +7,7 @@
 #include "device_time.h"
 #include "sleep.h"
 #include "training.h"
+#include "worn_monitor.h"
 #include <OneButton.h>
 #include <utility/SoftwareTimer.h>
 #include "rtt_debugger.h"
@@ -271,6 +272,7 @@ void buttonLoop() {
     const uint8_t arg = s_btnQueueArg[tail];
     __DMB();
     s_btnTail = (uint8_t)((tail + 1u) & (kBtnQueueSize - 1u));
+    wornMonitorNoteActivity();  // a gesture is explicit "worn" evidence
     switch (ev) {
       case BTN_EV_CLICK:  handleSingleClick(); break;
       case BTN_EV_DOUBLE: handleDoubleClick(); break;

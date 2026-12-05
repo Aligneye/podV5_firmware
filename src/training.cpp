@@ -95,6 +95,8 @@ static bool _moving = false;
 /** Filtered accel (α=0.1) — same seed rule as ESP32 posture_training.cpp */
 static float g_fx = 0, g_fy = 0, g_fz = 0;
 static bool s_lpfSeeded = false;
+/** Increments on every new sample, so readers can tell fresh data from stale. */
+static uint32_t s_sampleSeq = 0;
 
 /** Motion deltas in updatePostureAngle — reset when origin changes so
  * recalibration does not glitch. */
@@ -175,12 +177,48 @@ static bool trainingIngestAccelSample(void) {
     g_fz = kLpfAlpha * rawZ + (1.0f - kLpfAlpha) * g_fz;
   }
 
+  s_sampleSeq++;
   return true;
 }
 
 bool trainingSampleAccelForCalibration(void) {
   trainingIngestAccelSample();
   return sensorInitialized;
+}
+
+bool trainingPollAccelSample(void) { return trainingIngestAccelSample(); }
+
+bool trainingGetAccelSnapshot(AccelSnapshot *out) {
+  if (!out || !sensorInitialized || !s_lpfSeeded) {
+    return false;
+  }
+  out->seq = s_sampleSeq;
+  out->rawX = rawX;
+  out->rawY = rawY;
+  out->rawZ = rawZ;
+  out->fX = g_fx;
+  out->fY = g_fy;
+  out->fZ = g_fz;
+  return true;
+}
+
+// Same source computePostureAngle() uses (the active profile, read live so a
+// recalibration is picked up at once). The Y_ORIGIN/Z_ORIGIN fallback is a
+// built-in default, not a calibration, so it does not count.
+bool trainingGetCalibratedReference(float *outX, float *outY, float *outZ) {
+  const OrientationProfile *active = getActiveProfile();
+  if (!active || !active->valid) {
+    return false;
+  }
+  const float x = active->refX, y = active->refY, z = active->refZ;
+  // Near zero = no direction (kNearZero; older profiles may be in g units).
+  if (sqrtf(x * x + y * y + z * z) < kNearZero) {
+    return false;
+  }
+  *outX = x;
+  *outY = y;
+  *outZ = z;
+  return true;
 }
 
 void trainingGetFilteredAccel(float *outY, float *outZ) {

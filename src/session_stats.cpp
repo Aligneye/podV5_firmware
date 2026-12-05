@@ -87,6 +87,8 @@ static unsigned long therapyEnteredMs  = 0;
 static uint64_t therapyStartTicks      = 0;
 static uint8_t  therapySubMode         = 0;
 static uint32_t therapyCurrentId       = 0;
+// First pattern slot of this record: >0 only after a session-length split.
+static uint8_t  therapyPatternBase     = 0;
 
 static DeviceTimeStatus lastSeenTimeStatus = TIME_UNKNOWN;
 
@@ -352,12 +354,14 @@ void onTherapyStarted() {
     therapyStartTicks  = getDeviceTicks();
     therapySubMode     = (uint8_t)(therapyDuration / 60000UL);
     therapyCurrentId   = claimSessionId();
+    therapyPatternBase = 0;
     scheduleSaveState();
     serialPrintf("SESSION: Therapy entered (pending id=%lu, subMode=%u min)\n",
                  (unsigned long)therapyCurrentId, (unsigned)therapySubMode);
 }
 
-static void finalizeTherapyRecord() {
+// patternEnd: one past the last pattern slot this record covers (-1: all).
+static void finalizeTherapyRecord(int patternEnd = -1) {
     therapySubMode = (uint8_t)(therapyDuration / 60000UL);
     unsigned long elapsedMs = millis() - therapyEnteredMs;
     uint32_t durationSec    = (uint32_t)(elapsedMs / 1000UL);
@@ -392,7 +396,9 @@ static void finalizeTherapyRecord() {
     uint8_t seqBuf[MAX_THERAPY_PATTERNS];
     int seqLen = getTherapyPatternSequence(seqBuf, MAX_THERAPY_PATTERNS);
     if (seqLen < 0) seqLen = 0;
-    session_record_fill_therapy(rec, seqBuf, (uint8_t)seqLen,
+    if (patternEnd >= 0 && patternEnd < seqLen) seqLen = patternEnd;
+    const int base = therapyPatternBase < seqLen ? therapyPatternBase : seqLen;
+    session_record_fill_therapy(rec, seqBuf + base, (uint8_t)(seqLen - base),
                                 (uint16_t)(THERAPY_PATTERN_MS / 1000UL));
 
     const bool stored = session_log_append(rec);
@@ -439,6 +445,52 @@ void onTherapyEnded() {
     therapyActive     = false;
     therapyPromoted   = false;
     therapyCurrentId  = 0;
+    therapyPatternBase = 0;
+}
+
+// ── Session-length split ───────────────────────────────────────────────────
+// Saves the running session through the normal finalise path and continues
+// at once with a new one: new id, start = previous end, already promoted
+// (no second 30 s wait). No motor/LED cue; live session number and duration
+// restart, which the app sees as a new session.
+
+static void rotateTrainingSession(const char* why) {
+    finalizeTrainingRecord();
+    const uint32_t prevId = trainingCurrentId;
+    trainingCurrentId     = claimSessionId();  // trainingActive: stays above prevId
+    scheduleSaveState();
+    trainingEnteredMs     = millis();
+    trainingStartTicks    = getDeviceTicks();
+    trainingPromoted      = true;
+    slouchCount           = 0;
+    correctionCount       = 0;
+    eventBufferOverflowed = false;
+    // A slouch still open at the split was closed at the end of the previous
+    // record; reopen it at offset 0 so slouch/correction pairs stay matched.
+    // wasBadPosturePrev is kept, so the next change is recorded as usual.
+    if (wasBadPosturePrev) {
+        slouchBuf[slouchCount++] = 0;
+    }
+    serialPrintf("SESSION: Training split (%s): #%lu -> #%lu\n", why,
+                 (unsigned long)prevId, (unsigned long)trainingCurrentId);
+}
+
+static void rotateTherapySession() {
+    // The pattern playing now is the last of this record and the first of
+    // the next; the next record's pattern offsets assume whole slots, so its
+    // first pattern is shown slightly long. Therapy runs at most 30 min, so
+    // this is a consistency guard rather than a path expected in practice.
+    const int current = currentPatternIndex;
+    finalizeTherapyRecord(current + 1);
+    const uint32_t prevId = therapyCurrentId;
+    therapyCurrentId   = claimSessionId();
+    scheduleSaveState();
+    therapyEnteredMs   = millis();
+    therapyStartTicks  = getDeviceTicks();
+    therapyPromoted    = true;
+    therapyPatternBase = (uint8_t)(current > 0 ? current : 0);
+    serialPrintf("SESSION: Therapy split: #%lu -> #%lu\n",
+                 (unsigned long)prevId, (unsigned long)therapyCurrentId);
 }
 
 void updateSessionStats() {
@@ -451,26 +503,34 @@ void updateSessionStats() {
         }
     }
 
+    if (trainingActive && (nowMs - trainingEnteredMs) >= kMaxSessionMs) {
+        rotateTrainingSession("1h");
+        nowMs = millis();
+    }
+
     if (trainingActive) {
         bool curBad = isBadPosture;
         if (curBad != wasBadPosturePrev) {
+            // Event buffer full: split instead of dropping events. Corrections
+            // never outnumber slouches, so only a new slouch can find it full.
+            if ((curBad ? slouchCount : correctionCount) >= MAX_EVENTS_PER_SESSION) {
+                rotateTrainingSession("event buffer full");
+                nowMs = millis();
+            }
             unsigned long offsetSec = (nowMs - trainingEnteredMs) / 1000UL;
             uint16_t offset = clampToU16(offsetSec);
             if (curBad) {
-                if (slouchCount < MAX_EVENTS_PER_SESSION) {
-                    slouchBuf[slouchCount++] = offset;
-                } else {
-                    eventBufferOverflowed = true;
-                }
+                slouchBuf[slouchCount++] = offset;
             } else {
-                if (correctionCount < MAX_EVENTS_PER_SESSION) {
-                    correctionBuf[correctionCount++] = offset;
-                } else {
-                    eventBufferOverflowed = true;
-                }
+                correctionBuf[correctionCount++] = offset;
             }
             wasBadPosturePrev = curBad;
         }
+    }
+
+    if (therapyActive && (nowMs - therapyEnteredMs) >= kMaxSessionMs) {
+        rotateTherapySession();
+        nowMs = millis();
     }
 
     if (therapyActive && !therapyPromoted) {

@@ -20,6 +20,20 @@ bool updatePostureAngle();
 /** Read LIS3DH + LPF for calibration (any mode). Returns false if sensor missing. */
 bool trainingSampleAccelForCalibration(void);
 void trainingGetFilteredAccel(float* outY, float* outZ);
+
+/** Latest accel sample for the not-worn monitor (m/s²). seq increments per sample. */
+struct AccelSnapshot {
+    uint32_t seq;
+    float rawX, rawY, rawZ;   // unfiltered
+    float fX, fY, fZ;         // low-pass filtered (alpha 0.1)
+};
+/** False when the sensor is not initialised (or not yet sampled). */
+bool trainingGetAccelSnapshot(AccelSnapshot* out);
+/** Read one sample if due (100 Hz rate limit; extra calls return false).
+ *  Only for modes where trainingLoop() does not run (Idle). */
+bool trainingPollAccelSample(void);
+/** Active calibration profile's reference vector; false if none usable. */
+bool trainingGetCalibratedReference(float* outX, float* outY, float* outZ);
 void sleepPostureSensor();
 void wakePostureSensor();
 bool isDeviceMoving();

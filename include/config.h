@@ -56,6 +56,38 @@ static constexpr uint16_t kPowerCueOffMs = 80;   // gap between beeps
 #define THERAPY_PATTERN_MS       60000UL   // each pattern runs 1 min (10/20/30 min = 10/20/30 patterns)
 #define LEGACY_THERAPY_PATTERN_MS 120000UL  // v1.4 sessions used 2 min patterns (legacy log migration)
 
+// ── Not-worn auto-off (src/worn_monitor.cpp) ───────────────
+// Applies in every mode, but only while no phone is connected. Without "worn
+// evidence" for this long the pod powers off silently (same path as a user
+// power-off: session saved, clock saved, System OFF; wake = hold).
+static constexpr uint32_t kNotWornAutoOffMs = 300000UL;  // 5 min
+// Movement is judged on 1 s windows of raw accel samples (m/s²).
+static constexpr uint32_t kWornWindowMs = 1000UL;
+// Jitter: largest per-axis (max - min) of raw accel in one window, m/s².
+// Above this the window counts as movement. A pod lying on a table sees only
+// sensor noise (tune on hardware: see ALIGN_RTT_WORN_LOG "jit").
+static constexpr float kWornJitterThreshold = 0.30f;
+// Drift: filtered gravity vector moved more than this from the anchor vector
+// (the anchor is then re-taken). Catches slow posture shifts with little jitter.
+static constexpr float kWornAngleDeg = 4.0f;
+// Movement must be seen on this many consecutive windows before it counts as
+// worn evidence, so a single bump (pod in a bag being set down) does not.
+static constexpr uint8_t kWornEvidenceWindows = 3;
+// Plausible-orientation cone around the calibrated reference vector (not in
+// Therapy, not without a calibration). Movement only counts while the pod is
+// inside it, so a pod tumbling in a bag/on a bus does not keep itself awake.
+// Half-angle = max(kWornConeMinDeg, kBadPostureDeg + kWornConeMarginDeg), so
+// a user slouching past their bad-posture angle is still "worn".
+static constexpr float kWornConeMinDeg = 60.0f;
+static constexpr float kWornConeMarginDeg = 20.0f;
+// Hysteresis: enter the cone below the half-angle, leave only above it + this.
+static constexpr float kWornConeHysteresisDeg = 5.0f;
+
+// ── Session length cap (src/session_stats.cpp) ─────────────
+// A training/therapy session that reaches this length is saved and a new one
+// continues seamlessly (new id, already promoted, no user-visible cue).
+static constexpr uint32_t kMaxSessionMs = 3600000UL;  // 1 h
+
 // ── Bluetooth (App compatibility) ──────────────────────────
 #define BLE_SERVICE_UUID        "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
 #define BLE_CHARACTERISTIC_UUID "beb5483e-36e1-4688-b7f5-ea07361b26a8"
@@ -144,6 +176,12 @@ static constexpr uint16_t kPowerCueOffMs = 80;   // gap between beeps
 
 #ifndef ALIGN_RTT_SYNC_LOG
 #define ALIGN_RTT_SYNC_LOG 0
+#endif
+
+// Not-worn monitor, once per 1 s window: jitter, drift, theta vs cone,
+// evidence count, seconds since last evidence, mode, BLE connected.
+#ifndef ALIGN_RTT_WORN_LOG
+#define ALIGN_RTT_WORN_LOG 0
 #endif
 
 // ── Therapy patterns ──────────────────────────────────────

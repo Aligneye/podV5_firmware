@@ -10,6 +10,7 @@
 #include "session_log.h"
 #include "device_time.h"
 #include "watchdog.h"
+#include "worn_monitor.h"
 #include "nrf_gpio.h"
 #include "nrf.h"
 #include <Adafruit_LittleFS.h>
@@ -39,10 +40,7 @@ extern RTTStream rtt;
 static AlignRttSilencer s_nonBleRtt;
 #define rtt s_nonBleRtt
 
-static uint32_t s_timerStartedMs = 0;
-static bool s_timerRunning = false;
 static bool s_sleeping = false;
-static constexpr uint32_t kIdleDisconnectedSleepTimeoutMs = 120000UL;
 static constexpr uint16_t kSleepLedBlinkOnMs = 80;
 static constexpr uint16_t kSleepLedBlinkGapMs = 40;
 
@@ -76,26 +74,23 @@ static void hardReleaseMotor() {
     nrf_gpio_cfg_output(motorPin);
 }
 
-static bool sleepTimerEligible() {
-    return currentMode == MODE_IDLE &&
-           !bluetoothIsConnected() &&
-           !isCalibrating();
-}
-
-// playPowerCue: 3-beep "turning off" cue for user-triggered power-off
-// (hold, triple-click); the idle auto-off passes false and stays silent.
-static void enterSleepModeInternal(bool requireDisconnected, bool unpair = false,
-                                   bool playPowerCue = true) {
+// autoOff: the not-worn auto-off (worn_monitor.cpp). Allowed from any mode
+// but only while no phone is connected, and silent (no "turning off" beeps).
+// Otherwise user-triggered: hold (unpair, any mode) or triple-click (Idle).
+static void enterSleepModeInternal(bool autoOff, bool unpair = false) {
     // State may have changed after the timeout check earlier in this loop.
     // A power-off (unpair) request is allowed from any mode.
     if (s_sleeping ||
-        (!unpair && (currentMode != MODE_IDLE || isCalibrating() ||
-                     (requireDisconnected && bluetoothIsConnected())))) {
+        (!unpair && (isCalibrating() ||
+                     (autoOff ? bluetoothIsConnected()
+                              : currentMode != MODE_IDLE)))) {
         return;
     }
 
     s_sleeping = true;
-    logEvent("SLEEP", unpair ? "power_off_unpair" : "enter_idle_then_off");
+    logEvent("SLEEP", unpair    ? "power_off_unpair"
+                      : autoOff ? "auto_off_not_worn"
+                                : "enter_idle_then_off");
 
     // Stops training/therapy and cancels calibration as side effects.
     if (currentMode != MODE_IDLE) {
@@ -108,8 +103,8 @@ static void enterSleepModeInternal(bool requireDisconnected, bool unpair = false
     motorCancelFeedback();
     motorSetDuty(0);
     // "Turning off" cue: 3 fast beeps, while the button is still held so the
-    // user knows they can let go. Skipped for the idle auto-off.
-    if (playPowerCue) {
+    // user knows they can let go. Skipped for the auto-off.
+    if (!autoOff) {
         motorBeepPattern(kPowerCueBeeps, kPowerCueOnMs, kPowerCueOffMs);
     }
     if (unpair) {
@@ -207,28 +202,14 @@ bool powerOnGate() {
 }
 
 void sleepTimerSetup() {
-    s_timerStartedMs = 0;
-    s_timerRunning = false;
     s_sleeping = false;
+    wornMonitorSetup();
 }
 
+// The only auto-off: not worn for kNotWornAutoOffMs while disconnected, in
+// any mode (see worn_monitor.cpp).
 void sleepTimerLoop() {
-    const uint32_t now = millis();
-
-    if (!sleepTimerEligible()) {
-        s_timerStartedMs = 0;
-        s_timerRunning = false;
-        return;
-    }
-
-    if (!s_timerRunning) {
-        s_timerStartedMs = now;
-        s_timerRunning = true;
-        logEvent("SLEEP", "idle_disconnected_timer_start");
-        return;
-    }
-
-    if (!s_sleeping && (now - s_timerStartedMs) >= kIdleDisconnectedSleepTimeoutMs) {
-        enterSleepModeInternal(true, false, false);  // auto-off: no beep
+    if (wornMonitorLoop() && !s_sleeping) {
+        enterSleepModeInternal(true);  // silent; saves session + clock first
     }
 }
