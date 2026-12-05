@@ -433,7 +433,7 @@ static void currentSubModeText(char* out, size_t outSize) {
     }
 
     if (currentMode == MODE_THERAPY) {
-        snprintf(out, outSize, "20 MIN");
+        snprintf(out, outSize, "%lu MIN", (unsigned long)(therapyDuration / 60000UL));
         return;
     }
 
@@ -445,9 +445,9 @@ static void sendLivePacket() {
     if (isCalibrating()) return;
 
     updatePostureAngle();
-    const char* postureStr = (currentAngle > kBadPostureDeg || currentAngle < -kBadPostureDeg)
-        ? "BAD POSTURE"
-        : "GOOD POSTURE";
+    // Forward lean = BAD POSTURE (buzzes); backward lean = LEANING BACK
+    // (text only, no buzz, not a slouch event).
+    const char* postureStr = postureLabelForAngle(currentAngle);
 
     char payload[160];
     snprintf(payload, sizeof(payload),
@@ -494,7 +494,6 @@ static void sendStatusTelemetry(const char* source = nullptr, const char* reason
     const char *profileName = activeProfile ? activeProfile->name : "DEFAULT";
 
     updatePostureAngle();
-    const bool badNow = (currentAngle > kBadPostureDeg || currentAngle < -kBadPostureDeg);
 
     char telemetryBuffer[304];
     snprintf(
@@ -513,7 +512,7 @@ static void sendStatusTelemetry(const char* source = nullptr, const char* reason
       subModeStr,
       currentAngle,
       kBadPostureDeg,
-      badNow ? "BAD POSTURE" : "GOOD POSTURE",
+      postureLabelForAngle(currentAngle),
       (unsigned long)trainingDelayedAlertMs,
       (unsigned)trainingIntensity,
       isTrainingMotorAlertActive ? "true" : "false",
@@ -1236,14 +1235,12 @@ static void onBleSecured(uint16_t conn_handle) {
     rtt.println("[BLE SEC] link encrypted");
 }
 
-static void authorizeCurrentLink(unsigned long now) {
-    if (!connected || currentConnHandle == BLE_CONN_HANDLE_INVALID ||
-        !linkSecured || !ownerRecordValid) {
-        return;
-    }
-
+// Opens application data on the current encrypted link.  Shared by owner
+// reconnects (after the owner record is verified) and by first-time enrollment
+// (as soon as the bond succeeds, while the owner record is still being
+// written to flash in the background).
+static void openApplicationLink(unsigned long now) {
     applicationAuthorized = true;
-    pairingLockState = PairingLockState::OwnerAuthorized;
     connectedSinceMs = now;
     connectionHapticPending = BLE_CONNECTION_HAPTIC_ENABLED != 0;
     connectionHapticPlayed = false;
@@ -1264,10 +1261,19 @@ static void authorizeCurrentLink(unsigned long now) {
 #if BLE_REQUEST_PHY_ON_CONNECT
         phyRequested = conn->requestPHY();
 #endif
-        rtt.printf("[BLE LOCK] owner authorized h=%u dl=%u phy=%u\n",
+        rtt.printf("[BLE LOCK] link open h=%u dl=%u phy=%u t=%lu\n",
                    currentConnHandle, dlRequested ? 1u : 0u,
-                   phyRequested ? 1u : 0u);
+                   phyRequested ? 1u : 0u, now);
     }
+}
+
+static void authorizeCurrentLink(unsigned long now) {
+    if (!connected || currentConnHandle == BLE_CONN_HANDLE_INVALID ||
+        !linkSecured || !ownerRecordValid) {
+        return;
+    }
+    pairingLockState = PairingLockState::OwnerAuthorized;
+    openApplicationLink(now);
 }
 
 static void initializePairingLock() {
@@ -1293,7 +1299,7 @@ static void initializePairingLock() {
     memset(&ownerBond, 0, sizeof(ownerBond));
     ownerRecordValid = false;
     pairingLockState = PairingLockState::NoOwnerClosed;
-    rtt.println("[BLE LOCK] no verified owner; double-click in IDLE to pair");
+    rtt.println("[BLE LOCK] no verified owner; pairing window opens at boot (5 min, any mode)");
 }
 
 static void finalizePairingUnlock(unsigned long now) {
@@ -1361,6 +1367,7 @@ static void abandonOwnerClaim(unsigned long now, const char* reason) {
     rtt.printf("[BLE LOCK] owner claim abandoned: %s\n", reason);
     pairingLockState = PairingLockState::Revoking;
     pendingUnlockFinalize = true;
+    applicationAuthorized = false;  // may have been opened early during the claim
     claimAuthSucceeded = false;
     claimLinkSecured = false;
     claimStartedMs = now;
@@ -1451,6 +1458,18 @@ static void processPairingLock(unsigned long now) {
         }
     }
 
+    // Fast first connection: the bond is complete and the link encrypted, so
+    // let the app talk now instead of waiting ~2-3 s for the bond file and
+    // owner record to reach flash.  If that commit fails or times out,
+    // abandonOwnerClaim() closes the link again.
+    if (pairingLockState == PairingLockState::ClaimCommitting &&
+        claimAuthSucceeded && claimLinkSecured && connected &&
+        !applicationAuthorized) {
+        openApplicationLink(now);
+        connectionHapticPending = false;  // no haptic on first pairing
+        rtt.println("[BLE LOCK] bond complete; app link opened while owner commits");
+    }
+
     if (pairingLockState == PairingLockState::ClaimCommitting &&
         claimAuthSucceeded && claimLinkSecured &&
         (lastClaimLoadAttemptMs == 0UL ||
@@ -1475,7 +1494,12 @@ static void processPairingLock(unsigned long now) {
 
                 if (connected) {
                     connectedPeerMatchesOwner = true;
-                    authorizeCurrentLink(now);
+                    if (applicationAuthorized) {
+                        // App link already opened early; just finalize state.
+                        pairingLockState = PairingLockState::OwnerAuthorized;
+                    } else {
+                        authorizeCurrentLink(now);
+                    }
                     // No haptic beep on first pairing (owner just committed).
                     connectionHapticPending = false;
                 } else {
@@ -1715,11 +1739,14 @@ static bool startTrainingFromBle(TrainingAlertStyle subMode,
 
     trainingSubModeIndex = subMode;
     kBadPostureDeg = (float)difficultyAngle;
-    storageBeginBatch();
-    storageSaveTrainingAngle((uint8_t)difficultyAngle);
-    storageCommitBatchDeferred();
     trainingDelayedAlertMs = delayMs;
     trainingIntensity = intensity;
+    // Persist every app-chosen training setting so a button-started session
+    // after a reboot behaves the same (e.g. "No alerts" stays silent).
+    storageBeginBatch();
+    storageSaveTrainingAngle((uint8_t)difficultyAngle);
+    storageSaveTrainingPrefs(static_cast<uint8_t>(subMode), delayMs, intensity);
+    storageCommitBatchDeferred();
     deviceOn = true;
     setDeviceMode(MODE_TRAINING);
     markSubModeChanged();
@@ -2709,6 +2736,26 @@ static void parseAndApplyBleCommand(const String &payloadRaw) {
     }
 }
 
+// ── RX command queue ─────────────────────────────────────────────────────
+// Bluefruit runs write callbacks on its "Callback" task, which has a higher
+// priority than loop() and can preempt it at any point. Commands change modes,
+// stop sessions, drive the motor and write flash, so running them there raced
+// the main loop (e.g. a STOP landing mid-therapyLoop() could leave the motor
+// on in Idle). The callback now only copies the bytes into this single-
+// producer/single-consumer ring; bluetoothLoop() executes them on the main loop.
+static constexpr uint8_t kRxQueueSlots = 4;
+static constexpr uint16_t kRxMaxLen = 512;  // matches gCharacteristic.setMaxLen()
+
+struct RxSlot {
+    uint16_t connHandle;
+    uint16_t len;
+    char data[kRxMaxLen];
+};
+
+static RxSlot s_rxQueue[kRxQueueSlots];
+static volatile uint8_t s_rxHead = 0;  // written by the BLE callback task only
+static volatile uint8_t s_rxTail = 0;  // written by the main loop only
+
 static void onCharacteristicWrite(uint16_t conn_handle, BLECharacteristic *chr, uint8_t *data, uint16_t len) {
     (void)chr;
     if (data == nullptr || len == 0) return;
@@ -2722,14 +2769,44 @@ static void onCharacteristicWrite(uint16_t conn_handle, BLECharacteristic *chr, 
         return;
     }
 
-    String payload;
-    payload.reserve(len);
-    for (uint16_t i = 0; i < len; i++) {
-        payload += (char)data[i];
+    const uint8_t head = s_rxHead;
+    const uint8_t next = (uint8_t)((head + 1u) % kRxQueueSlots);
+    if (next == s_rxTail) {
+        rtt.println("[BLE RX] command queue full; dropped");
+        return;
     }
+    RxSlot& slot = s_rxQueue[head];
+    const uint16_t n = (len > kRxMaxLen) ? kRxMaxLen : len;
+    memcpy(slot.data, data, n);
+    slot.len = n;
+    slot.connHandle = conn_handle;
+    __DMB();
+    s_rxHead = next;
+}
 
-    rttDebuggerPrintBlePacket("RX", payload.c_str());
-    parseAndApplyBleCommand(payload);
+// Runs queued commands on the main loop. A command is dropped if the link that
+// sent it is gone or no longer authorized by the time it is processed.
+static void processRxQueue() {
+    while (s_rxTail != s_rxHead) {
+        const uint8_t tail = s_rxTail;
+        __DMB();
+        const RxSlot& slot = s_rxQueue[tail];
+        const bool stillValid = applicationAuthorized && connected &&
+                                slot.connHandle == currentConnHandle;
+        String payload;
+        if (stillValid) {
+            payload.reserve(slot.len);
+            for (uint16_t i = 0; i < slot.len; i++) {
+                payload += slot.data[i];
+            }
+        }
+        __DMB();
+        s_rxTail = (uint8_t)((tail + 1u) % kRxQueueSlots);
+
+        if (!stillValid) continue;
+        rttDebuggerPrintBlePacket("RX", payload.c_str());
+        parseAndApplyBleCommand(payload);
+    }
 }
 
 void bluetoothSetup() {
@@ -2801,8 +2878,11 @@ void bluetoothSetup() {
 void bluetoothLoop() {
     if (!pCharacteristic) return;
 
+    processPairingLock(millis());
+    processRxQueue();
+    // Sample the clock after the queue: commands stamp millis() (e.g. UNPAIR's
+    // queued time), and an older `now` would make those deltas wrap around.
     const unsigned long now = millis();
-    processPairingLock(now);
     if (processRemoteUnpair(now)) {
         return;
     }

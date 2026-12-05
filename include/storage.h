@@ -37,6 +37,12 @@ bool    storageSaveTrainingAngle(uint8_t deg);
 bool storageLoadTherapyParams(uint8_t* intensity, uint8_t* durationMin);
 bool storageSaveTherapyParams(uint8_t intensity, uint8_t durationMin);
 
+// Training settings last chosen in the app (alert style 0..2 =
+// TrainingAlertStyle, delayed-alert time in ms, alert PWM intensity).
+// Load returns false if nothing valid has been saved yet.
+bool storageLoadTrainingPrefs(uint8_t* alertStyle, uint32_t* delayMs, uint8_t* intensity);
+bool storageSaveTrainingPrefs(uint8_t alertStyle, uint32_t delayMs, uint8_t intensity);
+
 uint8_t storageLoadTherapySubMode();
 bool    storageSaveTherapySubMode(uint8_t idx);
 

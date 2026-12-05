@@ -1,3 +1,5 @@
+> **Patterns changed in v1.5:** the 14-pattern list described below is retired. The current five patterns, their IDs (16–20), random selection and rationale are in [therapy_patterns.md](therapy_patterns.md).
+
 ## BLE start command
 
 Send a single duration field, `therapy_duration`, in minutes (10, 20, or 30):

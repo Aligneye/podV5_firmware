@@ -1,6 +1,7 @@
 import os
 import sys
 import subprocess
+import time
 from pathlib import Path
 
 Import("env")
@@ -25,6 +26,41 @@ def find_openocd():
     # fallback: try system PATH
     return "openocd"
 
+def target_reachable(openocd, scripts_dir):
+    probe = [
+        openocd, "-s", str(scripts_dir),
+        "-f", "interface/cmsis-dap.cfg", "-f", "target/nrf52.cfg",
+        "-c", "init", "-c", "shutdown",
+    ]
+    try:
+        r = subprocess.run(probe, capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        return False
+    out = (r.stdout or "") + (r.stderr or "")
+    return r.returncode == 0 and "Error connecting DP" not in out
+
+
+def wait_for_target(openocd, scripts_dir, timeout_s=60):
+    # A pod that was powered off (hold) sits in System OFF, where the nRF52's
+    # debug port does not answer ("Error connecting DP: cannot read IDR").
+    # Wait for the user to power it on instead of failing immediately.
+    if target_reachable(openocd, scripts_dir):
+        return
+    print("")
+    print("=" * 64)
+    print(" Pod not responding on SWD - it is probably powered OFF.")
+    print(" HOLD the pod button (~1 s) to power it on. Waiting up to %d s..." % timeout_s)
+    print(" (If it stays silent: check the probe cable and the battery.)")
+    print("=" * 64)
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        time.sleep(1)
+        if target_reachable(openocd, scripts_dir):
+            print("Pod detected, uploading.")
+            return
+    raise Exception("Pod not reachable over SWD (powered off, probe cable or battery)")
+
+
 def upload_firmware(source, target, env):
     openocd = find_openocd()
 
@@ -41,6 +77,8 @@ def upload_firmware(source, target, env):
 
     if not signature_bin.exists():
         raise Exception(f"Signature file not found: {signature_bin}")
+
+    wait_for_target(openocd, scripts_dir)
 
     cmd = [
         openocd,

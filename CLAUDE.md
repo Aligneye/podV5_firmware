@@ -27,8 +27,10 @@ Flashing uses a custom script (`upload_hooks.py`) that invokes OpenOCD with CMSI
 4. `calibrationLoop()` — calibration FSM
 5. `therapyLoop()` — pattern execution (skipped in IDLE/training mode)
 6. `trainingLoop()` — posture angle + haptic feedback (skipped in IDLE/therapy mode)
-7. `maintainDeviceTime()` — auto-persist RTC epoch to flash every 30s
+7. `maintainDeviceTime()` — auto-persist RTC epoch to flash every 5 min (runs in every mode; also saved at power-off)
 8. `updateSessionStats()` + `maintainSessionStats()` — session event tracking and promotion
+
+`loop()` feeds a hardware watchdog (`src/watchdog.cpp`, 8 s timeout, started at the end of `setup()`), so any blocking wait longer than that must call `watchdogFeed()`. The AlignEye bootloader feeds a running WDT, so OTA DFU is safe.
 
 **Mode state machine** (managed in `button.cpp`): the device boots in `IDLE`; a single click cycles `IDLE → TRAINING → THERAPY → IDLE`. Double-click starts calibration from `IDLE` or `TRAINING` (pass or fail both land in `TRAINING`) and cycles therapy intensity Mid → High → Low in `THERAPY`. A hold in any mode unpairs BLE and powers off (System OFF); powering on needs a hold (a `/pwroff.flg` flash marker gates the wake, because the bootloader clears `RESETREAS`). Triple-click in `IDLE` enters sleep. The button is sampled every 5 ms by a FreeRTOS timer; gestures are queued and executed in `buttonLoop()`.
 
@@ -46,7 +48,7 @@ Flashing uses a custom script (`upload_hooks.py`) that invokes OpenOCD with CMSI
 
 **Session log** (`src/session_log.cpp`): append-only `/sess_v2.log` of CRC-checked records (`SREC` header … `SEND` footer with the session id) plus `SACK` sent markers. Writes are deferred ~400 ms from the main loop; RAM holds only an index. Capped at 120 records / 8 KB (oldest sent evicted first); compacted via temp file after a sync or when the file exceeds 9 KB. Legacy `/sessions.log` + `/sess_ev.dat` are migrated once at boot. Format and BLE sync protocol (`SESS_AVAIL`, `S_HDR`/`S_EV`/`S_END`): `docs/session_sync_v2.md`.
 
-**BLE** (`src/bluetooth.cpp`): Single bidirectional characteristic (`beb5483e-...`) carries all communication with the mobile app — live telemetry (500ms interval), therapy plans, calibration results, and battery status. No separate characteristics per data type.
+**BLE** (`src/bluetooth.cpp`): Single bidirectional characteristic (`beb5483e-...`) carries all communication with the mobile app — live telemetry (500ms interval), therapy plans, calibration results, and battery status. No separate characteristics per data type. Bluefruit callbacks run on tasks that preempt `loop()`, so the write callback only copies commands into a small queue; `bluetoothLoop()` executes them on the main loop. Never change modes, drive the motor, or touch session/storage state from a BLE callback.
 
 ## Key Configuration (`include/config.h`)
 

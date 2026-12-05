@@ -47,6 +47,8 @@ float getLastCalibratedX();
 float getLastCalibratedY();
 float getLastCalibratedZ();
 bool isLastCalibrationValid();
+uint16_t getLastCalibrationQuality();   // 0-100 score of the last successful calibration
+uint16_t getLastCalibrationSamples();   // samples that passed outlier rejection
 void setPendingCalibrationName(const char* name);
 
 void initCalibration();

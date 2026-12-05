@@ -562,8 +562,9 @@ void migrateLegacy() {
             if (s.wrong_count > rec.event_count) rec.flags |= SREC_FLAG_EVENTS_TRUNCATED;
         } else {
             const uint8_t pats = cnt <= payloadLen ? cnt : (uint8_t)payloadLen;
+            // Legacy sessions were recorded with 2-minute patterns.
             session_record_fill_therapy(rec, evBuf, pats,
-                                        (uint16_t)(THERAPY_PATTERN_MS / 1000UL));
+                                        (uint16_t)(LEGACY_THERAPY_PATTERN_MS / 1000UL));
         }
         ok = queueRecord(rec);
         if (ok) migrated++;

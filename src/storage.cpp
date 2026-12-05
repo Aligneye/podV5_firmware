@@ -5,6 +5,7 @@
 #include "rtt_debugger.h"
 #include <RTTStream.h>
 #include <string.h>
+#include <stddef.h>
 #include <math.h>
 
 extern RTTStream rtt;
@@ -39,7 +40,7 @@ using namespace Adafruit_LittleFS_Namespace;
 // persist via the filesystem only. Never reserve addresses inside
 // framework-owned regions.
 static constexpr uint32_t SETTINGS_MAGIC     = 0x414C4733UL;  // "ALG3"
-static constexpr uint16_t SETTINGS_VERSION   = 6u;
+static constexpr uint16_t SETTINGS_VERSION   = 7u;
 
 struct PersistedSettings {
     uint32_t magic;
@@ -54,8 +55,34 @@ struct PersistedSettings {
     uint32_t           defaultProfileId;
     uint32_t           activeProfileId;  // 0 = system default (real ids start at 1)
     OrientationProfile profiles[8];
+    // v7: training settings last chosen in the app (TRAINING_START).
+    uint8_t            trainingPrefsValid;  // 1 = fields below are set
+    uint8_t            trainingAlertStyle;  // TrainingAlertStyle (0..2)
+    uint8_t            trainingIntensity;   // alert PWM 0-255 (0 = muted)
+    uint8_t            reserved4;
+    uint32_t           trainingDelayMs;     // delayed-alert time, 500..30000
     uint32_t           crc;
 };
+
+// Settings layout written by firmware with SETTINGS_VERSION 6: identical to
+// v7 minus the training-preference block. Kept only for migration.
+struct PersistedSettingsV6 {
+    uint32_t magic;
+    uint16_t version;
+    uint8_t  trainingDelay;
+    uint8_t  trainingAngleDeg;
+    float     calY;
+    float     calZ;
+    uint8_t            profileCount;
+    uint8_t            reserved2[3];
+    uint32_t           nextProfileId;
+    uint32_t           defaultProfileId;
+    uint32_t           activeProfileId;
+    OrientationProfile profiles[8];
+    uint32_t           crc;
+};
+static_assert(offsetof(PersistedSettingsV6, crc) == offsetof(PersistedSettings, trainingPrefsValid),
+              "v7 must extend the v6 layout in place");
 
 // Settings layout written by firmware versions ≤5: no activeProfileId field —
 // the active selection was persisted as index+1 in reserved2[0]. Kept only so
@@ -88,6 +115,11 @@ static PersistedSettings g_settings = {
     0u,
     0u,
     {},
+    0u,
+    0u,
+    0u,
+    0u,
+    0u,
     0u
 };
 
@@ -208,9 +240,33 @@ static bool migrateSettingsV5(const void* raw) {
         g_settings.activeProfileId = g_settings.profiles[storedIdx - 1u].id;
     }
     g_settings.reserved2[0] = 0u;  // byte no longer carries the active index
+    g_settings.trainingPrefsValid = 0u;
 
     persist();
     logEvent("STORAGE", "settings_migrated_v6");
+    return true;
+}
+
+// Migrates a v6 settings blob (no training-preference block) into g_settings.
+// v7 only appends fields before the CRC, so the common prefix copies directly.
+// `raw` must hold at least sizeof(PersistedSettingsV6) valid bytes.
+static bool migrateSettingsV6(const void* raw) {
+    const PersistedSettingsV6* old = static_cast<const PersistedSettingsV6*>(raw);
+    if (old->magic != SETTINGS_MAGIC) return false;
+    const uint32_t expectedCrc = fnv1aCrc(old, offsetof(PersistedSettingsV6, crc));
+    if (old->crc != 0u && old->crc != expectedCrc) return false;
+
+    memcpy(&g_settings, old, offsetof(PersistedSettingsV6, crc));
+    g_settings.version = SETTINGS_VERSION;
+    if (g_settings.profileCount > 8u) g_settings.profileCount = 8u;
+    g_settings.trainingPrefsValid = 0u;
+    g_settings.trainingAlertStyle = 0u;
+    g_settings.trainingIntensity = 0u;
+    g_settings.reserved4 = 0u;
+    g_settings.trainingDelayMs = 0u;
+
+    persist();
+    logEvent("STORAGE", "settings_migrated_v7");
     return true;
 }
 
@@ -229,6 +285,10 @@ static bool loadFromFlash() {
                 rtt.println("[STORAGE] Settings loaded from FS successfully");
                 return true;
             }
+        }
+        if (readBytes == (int)sizeof(PersistedSettingsV6) && migrateSettingsV6(&tempSettings)) {
+            rtt.println("[STORAGE] Settings migrated from v6 layout");
+            return true;
         }
         if (readBytes == (int)sizeof(PersistedSettingsV5) && migrateSettingsV5(&tempSettings)) {
             rtt.println("[STORAGE] Settings migrated from v5 layout");
@@ -428,6 +488,31 @@ bool storageSaveTherapyParams(uint8_t intensity, uint8_t durationMin) {
     return persistSettings();
 }
 
+bool storageLoadTrainingPrefs(uint8_t* alertStyle, uint32_t* delayMs, uint8_t* intensity) {
+    if (g_settings.trainingPrefsValid != 1u) return false;
+    const uint8_t style = g_settings.trainingAlertStyle;
+    const uint32_t delay = g_settings.trainingDelayMs;
+    if (style > 2u || delay < 500u || delay > 30000u) return false;
+    if (alertStyle) *alertStyle = style;
+    if (delayMs) *delayMs = delay;
+    if (intensity) *intensity = g_settings.trainingIntensity;
+    return true;
+}
+
+bool storageSaveTrainingPrefs(uint8_t alertStyle, uint32_t delayMs, uint8_t intensity) {
+    if (g_settings.trainingPrefsValid == 1u &&
+        g_settings.trainingAlertStyle == alertStyle &&
+        g_settings.trainingDelayMs == delayMs &&
+        g_settings.trainingIntensity == intensity) {
+        return true;
+    }
+    g_settings.trainingPrefsValid = 1u;
+    g_settings.trainingAlertStyle = alertStyle;
+    g_settings.trainingDelayMs = delayMs;
+    g_settings.trainingIntensity = intensity;
+    return persistSettings();
+}
+
 uint8_t storageLoadTherapySubMode() {
     return (uint8_t)loadTrainingDelay();
 }
@@ -469,6 +554,10 @@ void storageFactoryReset() {
     g_settings.defaultProfileId = 0u;
     g_settings.activeProfileId = 0u;
     memset(g_settings.profiles, 0, sizeof(g_settings.profiles));
+    g_settings.trainingPrefsValid = 0u;
+    g_settings.trainingAlertStyle = 0u;
+    g_settings.trainingIntensity = 0u;
+    g_settings.trainingDelayMs = 0u;
     persistSettings();
     logEvent("STORAGE", "factory_reset");
 }

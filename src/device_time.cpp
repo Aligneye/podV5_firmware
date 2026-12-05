@@ -82,14 +82,17 @@ static bool writePersistedAtomic(uint32_t epoch) {
         return false;
     }
 
-    InternalFS.remove(DEVTIME_PATH);
+    // LittleFS rename replaces an existing destination atomically. Removing
+    // the destination first opened a window where a power cut lost the file.
     if (!InternalFS.rename(DEVTIME_TMP_PATH, DEVTIME_PATH)) {
         File direct = InternalFS.open(DEVTIME_PATH, FILE_O_WRITE);
         if (!direct) {
             InternalFS.remove(DEVTIME_TMP_PATH);
             return false;
         }
+        direct.seek(0);  // FILE_O_WRITE opens positioned at end of file
         size_t wrote2 = direct.write((uint8_t*)&payload, sizeof(payload));
+        direct.truncate(sizeof(payload));
         direct.flush();
         direct.close();
         InternalFS.remove(DEVTIME_TMP_PATH);

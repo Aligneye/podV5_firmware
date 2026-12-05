@@ -139,14 +139,18 @@ static bool writeStateAtomic() {
         InternalFS.remove(STATE_TMP_PATH);
         return false;
     }
-    InternalFS.remove(STATE_PATH);
+    // LittleFS rename replaces an existing destination atomically. Removing
+    // the destination first opened a window where a power cut lost the file,
+    // restarting session ids (possibly at 1 once the log had been purged).
     if (!InternalFS.rename(STATE_TMP_PATH, STATE_PATH)) {
         File direct = InternalFS.open(STATE_PATH, FILE_O_WRITE);
         if (!direct) {
             InternalFS.remove(STATE_TMP_PATH);
             return false;
         }
+        direct.seek(0);  // FILE_O_WRITE opens positioned at end of file
         size_t w2 = direct.write((uint8_t*)&state, sizeof(state));
+        direct.truncate(sizeof(state));
         direct.flush();
         direct.close();
         InternalFS.remove(STATE_TMP_PATH);
